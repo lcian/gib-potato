@@ -21,6 +21,7 @@ class EventsControllerTest extends TestCase
      * @var array<string>
      */
     protected array $fixtures = [
+        'app.HelpObservations',
         'app.Messages',
         'app.Users',
         'app.Vouchers',
@@ -302,6 +303,116 @@ class EventsControllerTest extends TestCase
         $vouchers = $vouchersTable->find()->all();
         $this->assertSame(1, $vouchers->count());
         $this->assertSame('redeemed', $vouchers->first()->status);
+    }
+
+    public function testTypeHelpObservationStoresDerivedSignalsWithoutMessageText(): void
+    {
+        $payload = [
+            'type' => 'help_observation',
+            'schema_version' => 1,
+            'operation' => 'upsert',
+            'source' => [
+                'workspace_id' => 'T1111',
+                'event_id' => 'Ev1111',
+                'message_key' => 'hmac:message',
+                'context_key' => 'hmac:thread',
+                'event_type' => 'message',
+                'conversation_type' => 'public_channel',
+                'occurred_at' => '2026-08-17T10:00:00Z',
+            ],
+            'analyzer' => [
+                'name' => 'helpfulness',
+                'version' => '1.0.0',
+            ],
+            'observations' => [
+                [
+                    'beneficiary_slack_user_id' => 'U1111',
+                    'helper_slack_user_id' => 'U2222',
+                    'primary_signal' => 'resolution_confirmation',
+                    'scores' => [
+                        'helpfulness' => 0.93,
+                        'attribution' => 0.98,
+                        'gratitude' => 0.78,
+                        'resolution' => 0.91,
+                        'sentiment' => 0.64,
+                        'directness' => 1.0,
+                    ],
+                    'features' => [
+                        'direct_mention' => true,
+                        'beneficiary_confirmed_resolution' => true,
+                    ],
+                    'categories' => [
+                        [
+                            'name' => 'debugging',
+                            'confidence' => 0.88,
+                        ],
+                    ],
+                ],
+            ],
+        ];
+
+        $this->post('/events', json_encode($payload));
+
+        $this->assertResponseOk();
+        $observations = $this->fetchTable('HelpObservations')->find()->all();
+        $this->assertSame(1, $observations->count());
+
+        $observation = $observations->first();
+        $this->assertSame('U1111', $observation->beneficiary_slack_user_id);
+        $this->assertSame('U2222', $observation->helper_slack_user_id);
+        $this->assertSame('resolution_confirmation', $observation->primary_signal);
+        $this->assertSame('debugging', $observation->primary_category);
+        $this->assertSame(['direct_mention' => true, 'beneficiary_confirmed_resolution' => true], $observation->features);
+        $this->assertSame('2026-08-19 10:00:00', $observation->expires_at->format('Y-m-d H:i:s'));
+        $this->assertArrayNotHasKey('text', $observation->toArray());
+    }
+
+    public function testTypeHelpObservationIsIdempotent(): void
+    {
+        $payload = [
+            'type' => 'help_observation',
+            'schema_version' => 1,
+            'operation' => 'upsert',
+            'source' => [
+                'workspace_id' => 'T1111',
+                'event_id' => 'Ev1111',
+                'message_key' => 'hmac:message',
+                'event_type' => 'message',
+                'conversation_type' => 'public_channel',
+                'occurred_at' => '2026-08-17T10:00:00Z',
+            ],
+            'analyzer' => [
+                'name' => 'helpfulness',
+                'version' => '1.0.0',
+            ],
+            'observations' => [
+                [
+                    'beneficiary_slack_user_id' => 'U1111',
+                    'helper_slack_user_id' => 'U2222',
+                    'primary_signal' => 'explicit_gratitude',
+                    'scores' => [
+                        'helpfulness' => 0.9,
+                        'attribution' => 1.0,
+                        'gratitude' => 1.0,
+                        'resolution' => 0.5,
+                        'sentiment' => 0.8,
+                        'directness' => 1.0,
+                    ],
+                    'features' => [],
+                    'categories' => [],
+                ],
+            ],
+        ];
+
+        $body = json_encode($payload);
+        $this->post('/events', $body);
+        $this->assertResponseOk();
+        $this->requestAsJson();
+        $this->usePotalToken();
+        $this->post('/events', $body);
+        $this->assertResponseOk();
+
+        $this->assertSame(1, $this->fetchTable('HelpObservations')->find()->all()->count());
     }
 
     public function testTypeAppMentionEvent(): void

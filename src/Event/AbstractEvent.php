@@ -20,6 +20,7 @@ abstract class AbstractEvent
     public const TYPE_SLASH_COMMAND = 'slash_command';
     public const TYPE_INTERACTIONS_CALLBACK = 'interaction_callback';
     public const TYPE_LINK_SHARED = 'link_shared';
+    public const TYPE_HELP_OBSERVATION = 'help_observation';
 
     protected SlackClient $slackClient;
     protected DiscordClient $discordClient;

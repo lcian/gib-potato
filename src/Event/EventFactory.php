@@ -38,6 +38,7 @@ class EventFactory
             AbstractEvent::TYPE_SLASH_COMMAND => new SlashCommandEvent($data),
             AbstractEvent::TYPE_INTERACTIONS_CALLBACK => new InteractionsCallbackEvent($data),
             AbstractEvent::TYPE_LINK_SHARED => new LinkSharedEvent($data),
+            AbstractEvent::TYPE_HELP_OBSERVATION => new HelpObservationEvent($data),
             default => throw new Exception('Unknown event type'),
         };
     }
