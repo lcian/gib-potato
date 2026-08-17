@@ -16,6 +16,7 @@ const (
 	slashCommand        PotalEventType = "slash_command"
 	interactionCallback PotalEventType = "interaction_callback"
 	linkShared          PotalEventType = "link_shared"
+	helpObservation     PotalEventType = "help_observation"
 )
 
 func (e PotalEventType) String() string {
