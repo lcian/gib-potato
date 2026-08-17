@@ -6,6 +6,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"os"
 
 	"github.com/getsentry/gib-potato/internal/event"
 	"github.com/getsentry/gib-potato/internal/potalhttp"
@@ -42,6 +43,56 @@ func cloneHubFromContext(ctx context.Context) *sentry.Hub {
 		hub = sentry.CurrentHub()
 	}
 	return hub.Clone()
+}
+
+func (h *Handler) processSentimentObservation(
+	ctx context.Context,
+	transaction *sentry.Span,
+	messageEvent *slackevents.MessageEvent,
+	workspaceID string,
+	eventID string,
+) {
+	hub := cloneHubFromContext(ctx)
+	go func() {
+		ctx := sentry.SetHubOnContext(context.Background(), hub)
+		options := []sentry.SpanOption{
+			sentry.WithOpName("event.analyze"),
+			sentry.WithTransactionSource(sentry.SourceTask),
+			sentry.ContinueFromHeaders(transaction.ToSentryTrace(), transaction.ToBaggage()),
+		}
+		txn := sentry.StartTransaction(ctx, "EVENT sentiment_observation", options...)
+		txn.SetData("event_type", "help_observation")
+		defer txn.Finish()
+
+		processedEvent := event.ProcessSentimentObservation(
+			txn.Context(),
+			messageEvent,
+			workspaceID,
+			eventID,
+			os.Getenv("HELP_OBSERVATION_HASH_SECRET"),
+			h.slackClient,
+		)
+		if processedEvent == nil {
+			h.emitEventMetric(txn.Context(), "potal.event.skipped", "help_observation")
+			slog.DebugContext(txn.Context(), "event skipped", "event_type", "help_observation")
+			return
+		}
+
+		if err := h.potalClient.SendRequest(txn.Context(), processedEvent); err != nil {
+			h.emitEventMetric(txn.Context(), "potal.event.forward_error", "help_observation")
+			slog.ErrorContext(
+				txn.Context(),
+				"failed to forward event",
+				"event_type", "help_observation",
+				"error", err,
+			)
+			txn.Status = sentry.SpanStatusInternalError
+			return
+		}
+
+		h.emitEventMetric(txn.Context(), "potal.event.forwarded", "help_observation")
+		txn.Status = sentry.SpanStatusOK
+	}()
 }
 
 func DefaultHandler(w http.ResponseWriter, r *http.Request, _ httprouter.Params) {
@@ -108,9 +159,23 @@ func (h *Handler) EventsHandler(w http.ResponseWriter, r *http.Request, _ httpro
 
 	if eventsAPIEvent.Type == slackevents.CallbackEvent {
 		innerEvent := eventsAPIEvent.InnerEvent
+		callbackEvent, _ := eventsAPIEvent.Data.(*slackevents.EventsAPICallbackEvent)
+		callbackEventID := ""
+		if callbackEvent != nil {
+			callbackEventID = callbackEvent.EventID
+		}
 
 		switch ev := innerEvent.Data.(type) {
 		case *slackevents.MessageEvent:
+			if ev.ChannelType != "im" {
+				h.processSentimentObservation(
+					ctx,
+					transaction,
+					ev,
+					eventsAPIEvent.TeamID,
+					callbackEventID,
+				)
+			}
 
 			switch ev.ChannelType {
 			case "im":

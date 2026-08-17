@@ -55,6 +55,7 @@ services:
             - SENTRY_POTAL_DSN
             - POTAL_URL
             - POTAL_TOKEN
+            - HELP_OBSERVATION_HASH_SECRET
         ports:
             - 3000:3000
         networks:
